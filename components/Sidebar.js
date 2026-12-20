@@ -12,7 +12,6 @@ import {
   markAllNotificationsRead,
   registerFcmDevice,
   requestNotificationPermission,
-  sendServerTestPush,
   sendSystemNotification,
   unregisterFcmDevice,
 } from "../lib/notifications";
@@ -180,19 +179,6 @@ export default function Sidebar({ children, loginData }) {
     }
   }
 
-  async function handleTestNotification() {
-    if (!getStoredFcmToken()) {
-      await registerFcmDevice(loginData);
-      setFcmActive(Boolean(getStoredFcmToken()));
-    }
-    await sendServerTestPush({
-      title: isAdmin ? "⚡ Uji Push Admin UP3 (FCM)" : "✅ Uji Push User Unit (FCM)",
-      body: isAdmin
-        ? "Push Firebase aktif! Notif Data PO Baru akan masuk meski aplikasi ditutup."
-        : "Push Firebase aktif! Notif status Sudah akan masuk meski aplikasi ditutup.",
-    });
-  }
-
   function handleClickNotificationItem(item) {
     markAllNotificationsRead(loginData);
     setNotifOpen(false);
@@ -351,23 +337,13 @@ export default function Sidebar({ children, loginData }) {
                     </div>
                   </div>
 
-                  {/* Permission & Test Control Bar */}
+                  {/* Permission Status Bar */}
                   <div className="px-3 py-2 border-bottom bg-white d-flex justify-content-between align-items-center gap-2">
                     {notifPermission === "granted" ? (
-                      <>
-                        <span className="badge bg-success-subtle text-success border border-success-subtle">
-                          <i className="bi bi-check-circle-fill me-1"></i>
-                          {fcmActive ? "FCM Push Aktif (24/7)" : "Notif Aktif"}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-outline-primary btn-sm py-0 px-2"
-                          style={{ fontSize: 11 }}
-                          onClick={handleTestNotification}
-                        >
-                          Test Notif
-                        </button>
-                      </>
+                      <span className="badge bg-success-subtle text-success border border-success-subtle w-100 py-2 text-start">
+                        <i className="bi bi-check-circle-fill me-1"></i>
+                        {fcmActive ? "Notifikasi Push Aktif (24/7)" : "Notifikasi Aktif"}
+                      </span>
                     ) : (
                       <button
                         type="button"
