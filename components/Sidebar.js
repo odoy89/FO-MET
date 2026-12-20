@@ -94,28 +94,28 @@ export default function Sidebar({ children, loginData }) {
       const perm = await getNotificationPermission();
       setNotifPermission(perm);
       setFcmActive(Boolean(getStoredFcmToken()));
+    };
+
+    const initPushOnce = async () => {
+      await syncNotifs();
+      const perm = await getNotificationPermission();
       if (perm === "granted") {
         await registerFcmDevice(loginData);
         setFcmActive(Boolean(getStoredFcmToken()));
+      } else if (
+        Capacitor.isNativePlatform() &&
+        (perm === "prompt" || perm === "prompt-with-rationale" || perm === "default")
+      ) {
+        const newPerm = await requestNotificationPermission();
+        setNotifPermission(newPerm);
+        if (newPerm === "granted") {
+          await registerFcmDevice(loginData);
+          setFcmActive(Boolean(getStoredFcmToken()));
+        }
       }
     };
 
-    syncNotifs();
-
-    // Pada APK Android, minta izin notifikasi secara otomatis sekali jika masih prompt
-    if (Capacitor.isNativePlatform()) {
-      getNotificationPermission().then((perm) => {
-        if (perm === "prompt" || perm === "prompt-with-rationale" || perm === "default") {
-          requestNotificationPermission().then(async (newPerm) => {
-            setNotifPermission(newPerm);
-            if (newPerm === "granted") {
-              await registerFcmDevice(loginData);
-              setFcmActive(Boolean(getStoredFcmToken()));
-            }
-          });
-        }
-      });
-    }
+    initPushOnce();
 
     let nativeListenerHandle = null;
     if (Capacitor.isNativePlatform()) {
