@@ -27,7 +27,7 @@ import {
 } from "chart.js";
 
 import { apiPost } from "../lib/api";
-import { checkAndNotifyPOChanges, saveSnapshotSilently } from "../lib/notifications";
+import { checkAndNotifyPOChanges, getStoredFcmToken, saveSnapshotSilently } from "../lib/notifications";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import { Capacitor } from "@capacitor/core";
 
@@ -295,8 +295,15 @@ export default function DashboardPage() {
     };
 
     window.addEventListener("fomet:focus-idpel", onFocusIdpel);
-    return () => window.removeEventListener("fomet:focus-idpel", onFocusIdpel);
-  }, [router.query?.search]);
+    const onPushReceived = () => {
+      reloadPOOnly({ notify: false }).catch(() => {});
+    };
+    window.addEventListener("fomet:po-push-received", onPushReceived);
+    return () => {
+      window.removeEventListener("fomet:focus-idpel", onFocusIdpel);
+      window.removeEventListener("fomet:po-push-received", onPushReceived);
+    };
+  }, [router.query?.search, reloadPOOnly]);
 
   async function handleRefresh() {
     if (!loginData || refreshing) return;
@@ -743,7 +750,10 @@ export default function DashboardPage() {
         return;
       }
 
-      await apiPost("tambahDataPOMulti", { data: payloadArray });
+      await apiPost("tambahDataPOMulti", {
+        data: payloadArray,
+        senderToken: getStoredFcmToken(),
+      });
 
       setShowModalForm(false);
       setFormRows([createEmptyRow()]);
@@ -891,7 +901,15 @@ export default function DashboardPage() {
     if (!res.isConfirmed) return;
 
     try {
-      await apiPost("ubahStatus", { rowNumber: Number(rowNumber) });
+      await apiPost("ubahStatus", {
+        rowNumber: Number(rowNumber),
+        notifMeta: {
+          unit: String(r[1] || "").trim().replace(/\s/g, ""),
+          idpel: String(r[3] || "").trim(),
+          nama: String(r[4] || "").trim(),
+          sn: String(r[9] || "").trim(),
+        },
+      });
       Swal.fire({
         icon: "success",
         title: "Berhasil",

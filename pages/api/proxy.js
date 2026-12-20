@@ -1,3 +1,5 @@
+import { getFirestoreDb, sendPushToTokens } from "../../lib/firebaseAdmin";
+
 export const config = {
   api: {
     bodyParser: {
@@ -26,6 +28,125 @@ const ALLOWED_ACTIONS = new Set([
   "hapusKWH",
 ]);
 
+async function triggerPushForNewPO(rows, senderToken = "") {
+  const newRows = (Array.isArray(rows) ? rows : []).filter((r) => !r?.rowNumber);
+  if (!newRows.length) return;
+
+  const db = getFirestoreDb();
+  if (!db) return;
+
+  const snap = await db
+    .collection("fcm_tokens")
+    .where("role", "==", "ADMINISTRATOR")
+    .get();
+
+  if (snap.empty) return;
+
+  const adminDocs = snap.docs
+    .map((d) => d.data())
+    .filter((d) => d?.token && d.token !== senderToken);
+
+  if (!adminDocs.length) return;
+
+  // Group new rows per recipient admin token (each Admin UP3 only gets rows in their UP3 scope)
+  const tokenToRows = new Map();
+  adminDocs.forEach((doc) => {
+    const scope = Array.isArray(doc.scopeUnits) ? doc.scopeUnits : [];
+    const matched = newRows.filter((row) => {
+      const unit = String(row?.unit || "").trim().replace(/\s/g, "");
+      // Admin super (scope kosong) menerima semua; Admin UP3 hanya menerima unit wilayahnya
+      return scope.length === 0 || scope.includes(unit);
+    });
+
+    if (matched.length > 0) {
+      tokenToRows.set(doc.token, matched);
+    }
+  });
+
+  if (tokenToRows.size === 0) return;
+
+  // Group tokens that share the exact same notification message for efficient multicast
+  const buckets = new Map();
+  tokenToRows.forEach((matchedRows, token) => {
+    let title;
+    let body;
+    let firstIdpel = String(matchedRows[0]?.idpel || "").trim();
+    let firstUnit = String(matchedRows[0]?.unit || "").trim();
+
+    if (matchedRows.length === 1) {
+      const r = matchedRows[0];
+      title = `⚡ Data PO Baru Masuk (Unit ${firstUnit || "-"})`;
+      body = `IDPEL ${firstIdpel || "-"} — ${r.nama || "-"} (${r.peruntukan || "PO"})`;
+    } else {
+      const preview = matchedRows
+        .slice(0, 2)
+        .map((x) => `${x.unit || "-"}/${x.idpel || x.nama || "-"}`)
+        .join(", ");
+      title = `⚡ ${matchedRows.length} Data PO Baru Masuk`;
+      body = `${preview}${matchedRows.length > 2 ? ` dan ${matchedRows.length - 2} lainnya` : ""}`;
+    }
+
+    const bucketKey = `${title}|||${body}`;
+    if (!buckets.has(bucketKey)) {
+      buckets.set(bucketKey, {
+        title,
+        body,
+        idpel: firstIdpel,
+        unit: firstUnit,
+        tokens: [],
+      });
+    }
+    buckets.get(bucketKey).tokens.push(token);
+  });
+
+  await Promise.all(
+    Array.from(buckets.values()).map((b) =>
+      sendPushToTokens(b.tokens, {
+        title: b.title,
+        body: b.body,
+        data: {
+          type: "new_po",
+          idpel: b.idpel,
+          unit: b.unit,
+        },
+      })
+    )
+  );
+}
+
+async function triggerPushForStatusSudah(notifMeta) {
+  const unit = String(notifMeta?.unit || "").trim().replace(/\s/g, "");
+  if (!unit) return;
+
+  const db = getFirestoreDb();
+  if (!db) return;
+
+  const snap = await db
+    .collection("fcm_tokens")
+    .where("role", "==", "USER")
+    .where("unit", "==", unit)
+    .get();
+
+  if (snap.empty) return;
+
+  const tokens = snap.docs.map((d) => d.data()?.token).filter(Boolean);
+  if (!tokens.length) return;
+
+  const idpel = String(notifMeta?.idpel || "").trim();
+  const nama = String(notifMeta?.nama || "").trim();
+  const sn = String(notifMeta?.sn || "").trim();
+
+  await sendPushToTokens(tokens, {
+    title: "✅ Setting Meter Selesai (Sudah)",
+    body: `IDPEL ${idpel || "-"} — ${nama || "-"}${sn ? ` • SN: ${sn}` : ""}`,
+    data: {
+      type: "status_sudah",
+      idpel,
+      unit,
+    },
+  });
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({
@@ -51,13 +172,16 @@ export default async function handler(req, res) {
     });
   }
 
+  // Pisahkan metadata push agar payload ke Apps Script tetap 100% asli
+  const { notifMeta, senderToken, ...gasBody } = req.body || {};
+
   try {
     const gasRes = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(req.body),
+      body: JSON.stringify(gasBody),
     });
 
     const text = await gasRes.text();
@@ -70,6 +194,19 @@ export default async function handler(req, res) {
         success: false,
         error: "Response bukan JSON dari Apps Script",
       });
+    }
+
+    // Kirim Push Notification FCM hanya jika operasi Apps Script berhasil
+    if (json && json.success !== false) {
+      try {
+        if (action === "tambahDataPOMulti") {
+          await triggerPushForNewPO(gasBody.data, senderToken);
+        } else if (action === "ubahStatus" && notifMeta) {
+          await triggerPushForStatusSudah(notifMeta);
+        }
+      } catch (pushErr) {
+        console.error("FCM dispatch error (non-blocking):", pushErr?.message || pushErr);
+      }
     }
 
     res.setHeader("Cache-Control", "no-store");

@@ -8,9 +8,13 @@ import {
   clearNotificationHistory,
   getNotificationHistory,
   getNotificationPermission,
+  getStoredFcmToken,
   markAllNotificationsRead,
+  registerFcmDevice,
   requestNotificationPermission,
+  sendServerTestPush,
   sendSystemNotification,
+  unregisterFcmDevice,
 } from "../lib/notifications";
 
 function formatNotifTime(iso) {
@@ -34,6 +38,7 @@ export default function Sidebar({ children, loginData }) {
   // Notification center states
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifPermission, setNotifPermission] = useState("default");
+  const [fcmActive, setFcmActive] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const notifDropdownRef = useRef(null);
 
@@ -88,6 +93,11 @@ export default function Sidebar({ children, loginData }) {
       setNotifications(getNotificationHistory(loginData));
       const perm = await getNotificationPermission();
       setNotifPermission(perm);
+      setFcmActive(Boolean(getStoredFcmToken()));
+      if (perm === "granted") {
+        await registerFcmDevice(loginData);
+        setFcmActive(Boolean(getStoredFcmToken()));
+      }
     };
 
     syncNotifs();
@@ -96,7 +106,13 @@ export default function Sidebar({ children, loginData }) {
     if (Capacitor.isNativePlatform()) {
       getNotificationPermission().then((perm) => {
         if (perm === "prompt" || perm === "prompt-with-rationale" || perm === "default") {
-          requestNotificationPermission().then((newPerm) => setNotifPermission(newPerm));
+          requestNotificationPermission().then(async (newPerm) => {
+            setNotifPermission(newPerm);
+            if (newPerm === "granted") {
+              await registerFcmDevice(loginData);
+              setFcmActive(Boolean(getStoredFcmToken()));
+            }
+          });
         }
       });
     }
@@ -147,11 +163,13 @@ export default function Sidebar({ children, loginData }) {
     setNotifPermission(perm);
 
     if (perm === "granted") {
+      await registerFcmDevice(loginData);
+      setFcmActive(Boolean(getStoredFcmToken()));
       await sendSystemNotification({
-        title: "🔔 Notifikasi FO-MET Aktif!",
+        title: "🔔 Push Notification FO-MET Aktif!",
         body: isAdmin
-          ? "Anda akan menerima notifikasi saat ada Data PO Baru masuk di wilayah UP3 Anda."
-          : "Anda akan menerima notifikasi saat status setting meter unit Anda menjadi Sudah.",
+          ? "Anda akan menerima notifikasi FCM real-time saat ada Data PO Baru masuk di wilayah UP3 Anda."
+          : "Anda akan menerima notifikasi FCM real-time saat status setting meter unit Anda menjadi Sudah.",
       });
     } else if (perm === "denied") {
       Swal.fire(
@@ -163,11 +181,15 @@ export default function Sidebar({ children, loginData }) {
   }
 
   async function handleTestNotification() {
-    await sendSystemNotification({
-      title: isAdmin ? "⚡ Uji Notifikasi Admin UP3" : "✅ Uji Notifikasi User Unit",
+    if (!getStoredFcmToken()) {
+      await registerFcmDevice(loginData);
+      setFcmActive(Boolean(getStoredFcmToken()));
+    }
+    await sendServerTestPush({
+      title: isAdmin ? "⚡ Uji Push Admin UP3 (FCM)" : "✅ Uji Push User Unit (FCM)",
       body: isAdmin
-        ? "Contoh notifikasi: Data PO Baru masuk di wilayah UP3 Anda."
-        : "Contoh notifikasi: Status setting meter unit Anda telah berubah menjadi Sudah.",
+        ? "Push Firebase aktif! Notif Data PO Baru akan masuk meski aplikasi ditutup."
+        : "Push Firebase aktif! Notif status Sudah akan masuk meski aplikasi ditutup.",
     });
   }
 
@@ -233,6 +255,7 @@ export default function Sidebar({ children, loginData }) {
         cancelButtonText: "Batal",
       });
       if (res.isConfirmed) {
+        await unregisterFcmDevice();
         window.localStorage.removeItem("loginData");
         router.replace("/");
       }
@@ -333,7 +356,8 @@ export default function Sidebar({ children, loginData }) {
                     {notifPermission === "granted" ? (
                       <>
                         <span className="badge bg-success-subtle text-success border border-success-subtle">
-                          <i className="bi bi-check-circle-fill me-1"></i> Notif Aktif (Cek tiap 30 dtk)
+                          <i className="bi bi-check-circle-fill me-1"></i>
+                          {fcmActive ? "FCM Push Aktif (24/7)" : "Notif Aktif"}
                         </span>
                         <button
                           type="button"
