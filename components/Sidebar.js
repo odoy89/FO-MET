@@ -1,13 +1,41 @@
 import Link from "next/link";
 import { useRouter } from "next/router";
 import Swal from "sweetalert2";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { LocalNotifications } from "@capacitor/local-notifications";
+import {
+  clearNotificationHistory,
+  getNotificationHistory,
+  getNotificationPermission,
+  markAllNotificationsRead,
+  requestNotificationPermission,
+  sendSystemNotification,
+} from "../lib/notifications";
+
+function formatNotifTime(iso) {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) +
+      " • " +
+      d.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
+  } catch {
+    return "";
+  }
+}
 
 export default function Sidebar({ children, loginData }) {
   const router = useRouter();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isStandalone, setIsStandalone] = useState(true);
+
+  // Notification center states
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifPermission, setNotifPermission] = useState("default");
+  const [notifications, setNotifications] = useState([]);
+  const notifDropdownRef = useRef(null);
 
   const isAdmin =
     String(loginData?.role || "")
@@ -21,6 +49,7 @@ export default function Sidebar({ children, loginData }) {
       : []),
   ];
 
+  // PWA install prompt listener
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -50,6 +79,109 @@ export default function Sidebar({ children, loginData }) {
       window.removeEventListener("appinstalled", handleInstalled);
     };
   }, []);
+
+  // Load notification state + listen for updates & native tap actions
+  useEffect(() => {
+    if (typeof window === "undefined" || !loginData) return;
+
+    const syncNotifs = async () => {
+      setNotifications(getNotificationHistory(loginData));
+      const perm = await getNotificationPermission();
+      setNotifPermission(perm);
+    };
+
+    syncNotifs();
+
+    // Pada APK Android, minta izin notifikasi secara otomatis sekali jika masih prompt
+    if (Capacitor.isNativePlatform()) {
+      getNotificationPermission().then((perm) => {
+        if (perm === "prompt" || perm === "prompt-with-rationale" || perm === "default") {
+          requestNotificationPermission().then((newPerm) => setNotifPermission(newPerm));
+        }
+      });
+    }
+
+    let nativeListenerHandle = null;
+    if (Capacitor.isNativePlatform()) {
+      LocalNotifications.addListener("localNotificationActionPerformed", (event) => {
+        const idpel = event?.notification?.extra?.idpel;
+        if (idpel) {
+          if (router.pathname === "/dashboard") {
+            window.dispatchEvent(new CustomEvent("fomet:focus-idpel", { detail: { idpel } }));
+          } else {
+            router.push(`/dashboard?search=${encodeURIComponent(idpel)}`);
+          }
+        }
+      })
+        .then((handle) => {
+          nativeListenerHandle = handle;
+        })
+        .catch(() => {});
+    }
+
+    window.addEventListener("fomet:notif-change", syncNotifs);
+    return () => {
+      window.removeEventListener("fomet:notif-change", syncNotifs);
+      if (nativeListenerHandle?.remove) {
+        nativeListenerHandle.remove();
+      }
+    };
+  }, [loginData, router]);
+
+  // Tutup dropdown lonceng saat klik di luar
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onDocClick = (e) => {
+      if (notifDropdownRef.current && !notifDropdownRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [notifOpen]);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  async function handleEnableNotification() {
+    const perm = await requestNotificationPermission();
+    setNotifPermission(perm);
+
+    if (perm === "granted") {
+      await sendSystemNotification({
+        title: "🔔 Notifikasi FO-MET Aktif!",
+        body: isAdmin
+          ? "Anda akan menerima notifikasi saat ada Data PO Baru masuk di wilayah UP3 Anda."
+          : "Anda akan menerima notifikasi saat status setting meter unit Anda menjadi Sudah.",
+      });
+    } else if (perm === "denied") {
+      Swal.fire(
+        "Izin Diblokir",
+        "Notifikasi sedang diblokir oleh browser/HP. Silakan aktifkan izin Notifikasi di pengaturan situs atau pengaturan aplikasi Android.",
+        "warning"
+      );
+    }
+  }
+
+  async function handleTestNotification() {
+    await sendSystemNotification({
+      title: isAdmin ? "⚡ Uji Notifikasi Admin UP3" : "✅ Uji Notifikasi User Unit",
+      body: isAdmin
+        ? "Contoh notifikasi: Data PO Baru masuk di wilayah UP3 Anda."
+        : "Contoh notifikasi: Status setting meter unit Anda telah berubah menjadi Sudah.",
+    });
+  }
+
+  function handleClickNotificationItem(item) {
+    markAllNotificationsRead(loginData);
+    setNotifOpen(false);
+    if (!item?.idpel) return;
+
+    if (router.pathname === "/dashboard") {
+      window.dispatchEvent(new CustomEvent("fomet:focus-idpel", { detail: { idpel: item.idpel } }));
+    } else {
+      router.push(`/dashboard?search=${encodeURIComponent(item.idpel)}`);
+    }
+  }
 
   async function handleInstallApp() {
     if (deferredPrompt) {
@@ -145,62 +277,211 @@ export default function Sidebar({ children, loginData }) {
             </div>
           </div>
 
-          {/* Right User & Actions (Desktop) */}
-          <div className="d-none d-md-flex align-items-center gap-2">
-            {!isStandalone && (
+          {/* Right Area: Notification Bell + Desktop Actions + Mobile Toggle */}
+          <div className="d-flex align-items-center gap-2">
+            {/* Notification Bell (Desktop & Mobile) */}
+            <div className="position-relative" ref={notifDropdownRef}>
               <button
                 type="button"
-                className="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
-                onClick={handleInstallApp}
-                title="Install FO-MET sebagai aplikasi di Laptop / PC"
-              >
-                <i className="bi bi-laptop"></i>
-                <span>Install App</span>
-              </button>
-            )}
-
-            <div className="d-flex align-items-center gap-2 ps-2 pe-2 py-1 rounded-3 bg-light border">
-              <div
-                className="d-flex align-items-center justify-content-center rounded-circle text-white fw-bold"
-                style={{
-                  width: 30,
-                  height: 30,
-                  fontSize: 12,
-                  background: "linear-gradient(135deg, #2563eb, #0284c7)",
-                  flexShrink: 0,
+                className="btn btn-light border btn-sm position-relative d-inline-flex align-items-center justify-content-center"
+                style={{ width: 36, height: 34 }}
+                onClick={() => {
+                  setNotifOpen((prev) => !prev);
+                  if (!notifOpen && unreadCount > 0) {
+                    markAllNotificationsRead(loginData);
+                  }
                 }}
+                title="Notifikasi FO-MET"
+                aria-label="Buka notifikasi"
               >
-                {(loginData?.nama || loginData?.unit || "U").toString().slice(0, 1).toUpperCase()}
-              </div>
-              <div className="lh-sm pe-1">
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
-                  {loginData?.nama || loginData?.unit || "User"}
+                <i
+                  className={`bi ${notifPermission === "granted" ? "bi-bell-fill text-primary" : "bi-bell text-secondary"}`}
+                  style={{ fontSize: 15 }}
+                ></i>
+                {unreadCount > 0 ? (
+                  <span
+                    className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
+                    style={{ fontSize: 9.5, padding: "2px 5px" }}
+                  >
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                ) : notifPermission === "granted" ? (
+                  <span
+                    className="position-absolute rounded-circle bg-success border border-white"
+                    style={{ width: 8, height: 8, top: 4, right: 5 }}
+                  ></span>
+                ) : null}
+              </button>
+
+              {notifOpen && (
+                <div className="notif-dropdown shadow-lg">
+                  <div className="p-3 border-bottom bg-light d-flex justify-content-between align-items-center">
+                    <div>
+                      <div className="fw-bold text-dark" style={{ fontSize: 13 }}>
+                        <i className="bi bi-bell-fill text-primary me-1"></i> Notifikasi FO-MET
+                      </div>
+                      <small className="text-muted" style={{ fontSize: 11 }}>
+                        {isAdmin
+                          ? "Notif otomatis saat Data PO Baru masuk (UP3 Anda)"
+                          : "Notif otomatis saat status berubah menjadi Sudah"}
+                      </small>
+                    </div>
+                  </div>
+
+                  {/* Permission & Test Control Bar */}
+                  <div className="px-3 py-2 border-bottom bg-white d-flex justify-content-between align-items-center gap-2">
+                    {notifPermission === "granted" ? (
+                      <>
+                        <span className="badge bg-success-subtle text-success border border-success-subtle">
+                          <i className="bi bi-check-circle-fill me-1"></i> Notif Aktif (Cek tiap 30 dtk)
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary btn-sm py-0 px-2"
+                          style={{ fontSize: 11 }}
+                          onClick={handleTestNotification}
+                        >
+                          Test Notif
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm w-100"
+                        onClick={handleEnableNotification}
+                      >
+                        <i className="bi bi-bell-fill me-1"></i> Aktifkan Notifikasi HP / Laptop
+                      </button>
+                    )}
+                  </div>
+
+                  {/* History List */}
+                  <div style={{ maxHeight: 280, overflowY: "auto" }}>
+                    {notifications.length === 0 ? (
+                      <div className="p-4 text-center text-muted" style={{ fontSize: 12 }}>
+                        <i className="bi bi-bell-slash d-block fs-4 mb-1 opacity-50"></i>
+                        Belum ada notifikasi baru.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          className="notif-item w-100 text-start border-0 border-bottom"
+                          onClick={() => handleClickNotificationItem(n)}
+                        >
+                          <div className="d-flex align-items-start gap-2">
+                            <span
+                              className={`badge rounded-circle p-2 ${
+                                n.type === "status_sudah"
+                                  ? "bg-success-subtle text-success"
+                                  : "bg-primary-subtle text-primary"
+                              }`}
+                            >
+                              <i
+                                className={`bi ${
+                                  n.type === "status_sudah" ? "bi-check-lg" : "bi-lightning-fill"
+                                }`}
+                              ></i>
+                            </span>
+                            <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                              <div className="fw-bold text-dark text-truncate" style={{ fontSize: 12 }}>
+                                {n.title}
+                              </div>
+                              <div className="text-muted" style={{ fontSize: 11.5, lineHeight: 1.35 }}>
+                                {n.body}
+                              </div>
+                              <div className="text-muted mt-1" style={{ fontSize: 10 }}>
+                                {formatNotifTime(n.createdAt)}
+                              </div>
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+
+                  {notifications.length > 0 && (
+                    <div className="px-3 py-2 bg-light border-top d-flex justify-content-between">
+                      <button
+                        type="button"
+                        className="btn btn-link btn-sm p-0 text-decoration-none"
+                        style={{ fontSize: 11.5 }}
+                        onClick={() => markAllNotificationsRead(loginData)}
+                      >
+                        Tandai dibaca
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-link btn-sm p-0 text-danger text-decoration-none"
+                        style={{ fontSize: 11.5 }}
+                        onClick={() => clearNotificationHistory(loginData)}
+                      >
+                        Bersihkan
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div style={{ fontSize: 10, fontWeight: 700, color: "#2563eb" }}>
-                  {loginData?.role || "USER"}
-                </div>
-              </div>
+              )}
             </div>
 
+            {/* Desktop Controls */}
+            <div className="d-none d-md-flex align-items-center gap-2">
+              {!isStandalone && (
+                <button
+                  type="button"
+                  className="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
+                  onClick={handleInstallApp}
+                  title="Install FO-MET sebagai aplikasi di Laptop / PC"
+                >
+                  <i className="bi bi-laptop"></i>
+                  <span>Install App</span>
+                </button>
+              )}
+
+              <div className="d-flex align-items-center gap-2 ps-2 pe-2 py-1 rounded-3 bg-light border">
+                <div
+                  className="d-flex align-items-center justify-content-center rounded-circle text-white fw-bold"
+                  style={{
+                    width: 30,
+                    height: 30,
+                    fontSize: 12,
+                    background: "linear-gradient(135deg, #2563eb, #0284c7)",
+                    flexShrink: 0,
+                  }}
+                >
+                  {(loginData?.nama || loginData?.unit || "U").toString().slice(0, 1).toUpperCase()}
+                </div>
+                <div className="lh-sm pe-1">
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
+                    {loginData?.nama || loginData?.unit || "User"}
+                  </div>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: "#2563eb" }}>
+                    {loginData?.role || "USER"}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-outline-danger btn-sm d-inline-flex align-items-center gap-1"
+                onClick={handleLogout}
+              >
+                <i className="bi bi-box-arrow-right"></i>
+                <span>Logout</span>
+              </button>
+            </div>
+
+            {/* Mobile Menu Toggle */}
             <button
               type="button"
-              className="btn btn-outline-danger btn-sm d-inline-flex align-items-center gap-1"
-              onClick={handleLogout}
+              className="btn btn-light d-md-none border btn-sm"
+              onClick={() => setIsMobileOpen(!isMobileOpen)}
+              aria-label="Toggle menu navigasi"
             >
-              <i className="bi bi-box-arrow-right"></i>
-              <span>Logout</span>
+              <i className={`bi ${isMobileOpen ? "bi-x-lg" : "bi-list"}`} style={{ fontSize: 20 }}></i>
             </button>
           </div>
-
-          {/* Mobile Menu Toggle */}
-          <button
-            type="button"
-            className="btn btn-light d-md-none border"
-            onClick={() => setIsMobileOpen(!isMobileOpen)}
-            aria-label="Toggle menu navigasi"
-          >
-            <i className={`bi ${isMobileOpen ? "bi-x-lg" : "bi-list"}`} style={{ fontSize: 20 }}></i>
-          </button>
         </div>
       </nav>
 
@@ -281,6 +562,30 @@ export default function Sidebar({ children, loginData }) {
           box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
         }
 
+        .notif-dropdown {
+          position: absolute;
+          top: 44px;
+          right: 0;
+          width: 340px;
+          max-width: calc(100vw - 24px);
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-radius: 14px;
+          overflow: hidden;
+          z-index: 1060;
+        }
+
+        .notif-item {
+          background: #ffffff;
+          padding: 11px 14px;
+          transition: background 0.15s ease;
+          cursor: pointer;
+        }
+
+        .notif-item:hover {
+          background: #f8fafc;
+        }
+
         .mobile-menu {
           position: fixed;
           top: 64px;
@@ -304,6 +609,10 @@ export default function Sidebar({ children, loginData }) {
         @media (max-width: 768px) {
           .main-content {
             padding: 12px 10px 24px;
+          }
+          .notif-dropdown {
+            right: -46px;
+            width: 310px;
           }
         }
       `}</style>

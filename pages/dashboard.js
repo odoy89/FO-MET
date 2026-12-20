@@ -27,6 +27,7 @@ import {
 } from "chart.js";
 
 import { apiPost } from "../lib/api";
+import { checkAndNotifyPOChanges, saveSnapshotSilently } from "../lib/notifications";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import { Capacitor } from "@capacitor/core";
 
@@ -57,6 +58,21 @@ function getRowNumber(r) {
   if (r.length >= 18 && r[17] != null && r[17] !== "") return Number(r[17]);
   if (typeof r[15] === "number") return r[15];
   return null;
+}
+
+function filterRowsByScope(rows, isAdmin, namaUser, userUnit) {
+  const allowedUnits = ADMIN_UNIT_SCOPE[namaUser] || [];
+  return (rows || []).filter((row) => {
+    if (!Array.isArray(row) || row.length < 13) return false;
+    const cleanUnit = String(row[1] || "").trim().replace(/\s/g, "");
+    if (!isAdmin) {
+      return userUnit ? cleanUnit === userUnit : true;
+    }
+    if (allowedUnits.length && !allowedUnits.includes(cleanUnit)) {
+      return false;
+    }
+    return true;
+  });
 }
 
 export default function DashboardPage() {
@@ -178,14 +194,25 @@ export default function DashboardPage() {
   }, [isAdmin, userUnit, tarifOptions, dayaOptions]);
 
   // ====== 2. LOAD & REFRESH DATA PO + TARIF + KWH ======
-  const reloadPOOnly = useCallback(async () => {
-    if (!loginData) return;
-    const poRes = await apiPost("getPOData", {
-      unit: loginData.unit,
-      role: loginData.role,
-    });
-    setAllData(normalizePORows(poRes?.data));
-  }, [loginData]);
+  const reloadPOOnly = useCallback(
+    async ({ notify = false } = {}) => {
+      if (!loginData) return;
+      const poRes = await apiPost("getPOData", {
+        unit: loginData.unit,
+        role: loginData.role,
+      });
+      const normalized = normalizePORows(poRes?.data);
+      setAllData(normalized);
+
+      const scoped = filterRowsByScope(normalized, isAdmin, namaUser, userUnit);
+      if (notify) {
+        await checkAndNotifyPOChanges(scoped, loginData);
+      } else {
+        saveSnapshotSilently(scoped, loginData);
+      }
+    },
+    [loginData, isAdmin, namaUser, userUnit]
+  );
 
   useEffect(() => {
     if (!loginData) return;
@@ -207,7 +234,11 @@ export default function DashboardPage() {
 
         if (!active) return;
 
-        setAllData(normalizePORows(poRes?.data));
+        const normalized = normalizePORows(poRes?.data);
+        setAllData(normalized);
+
+        const scoped = filterRowsByScope(normalized, isAdmin, namaUser, userUnit);
+        await checkAndNotifyPOChanges(scoped, loginData);
 
         const rawUnits = Array.isArray(optRes?.data?.units) ? optRes.data.units : [];
         const cleanUnits = Array.from(
@@ -229,13 +260,49 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [loginData]);
+  }, [loginData, isAdmin, namaUser, userUnit]);
+
+  // ====== AUTO-POLLING NOTIFIKASI SETIAP 30 DETIK ======
+  useEffect(() => {
+    if (!loginData) return;
+
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) {
+        // Tetap cek di background agar notif masuk saat tab/app ter-minimize
+      }
+      reloadPOOnly({ notify: true }).catch(() => {});
+    }, 30000);
+
+    return () => clearInterval(timer);
+  }, [loginData, reloadPOOnly]);
+
+  // ====== FOKUS IDPEL SAAT KLIK NOTIFIKASI ======
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const querySearch = router.query?.search;
+    if (typeof querySearch === "string" && querySearch.trim()) {
+      setFilters((f) => ({ ...f, search: querySearch.trim() }));
+    }
+
+    const onFocusIdpel = (e) => {
+      const idpel = e?.detail?.idpel;
+      if (idpel) {
+        setFilters((f) => ({ ...f, search: String(idpel).trim() }));
+        const tableEl = document.getElementById("table-area");
+        if (tableEl) tableEl.scrollIntoView({ behavior: "smooth" });
+      }
+    };
+
+    window.addEventListener("fomet:focus-idpel", onFocusIdpel);
+    return () => window.removeEventListener("fomet:focus-idpel", onFocusIdpel);
+  }, [router.query?.search]);
 
   async function handleRefresh() {
     if (!loginData || refreshing) return;
     try {
       setRefreshing(true);
-      await reloadPOOnly();
+      await reloadPOOnly({ notify: true });
     } catch (err) {
       Swal.fire("Error", err.message || "Gagal memuat ulang data", "error");
     } finally {
@@ -262,20 +329,7 @@ export default function DashboardPage() {
 
   // ====== 3. DATA DALAM SCOPE USER/ADMIN ======
   const scopedData = useMemo(() => {
-    const allowedUnits = ADMIN_UNIT_SCOPE[namaUser] || [];
-
-    return (allData || []).filter((row) => {
-      if (!Array.isArray(row) || row.length < 13) return false;
-      const cleanUnit = String(row[1] || "").trim().replace(/\s/g, "");
-
-      if (!isAdmin) {
-        return userUnit ? cleanUnit === userUnit : true;
-      }
-      if (allowedUnits.length && !allowedUnits.includes(cleanUnit)) {
-        return false;
-      }
-      return true;
-    });
+    return filterRowsByScope(allData, isAdmin, namaUser, userUnit);
   }, [allData, isAdmin, namaUser, userUnit]);
 
   // ====== 4. FILTER TABEL ======
