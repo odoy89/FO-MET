@@ -1,26 +1,38 @@
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/router';
-import Swal from 'sweetalert2';
+import { useState, useEffect } from "react";
+import { useRouter } from "next/router";
+import Swal from "sweetalert2";
 import { apiPost } from "../lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [unit, setUnit] = useState('');
-  const [password, setPassword] = useState('');
+  const [unit, setUnit] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const loginData = window.localStorage.getItem("loginData");
-      if (loginData) router.replace("/dashboard");
+    if (typeof window === "undefined") return;
+
+    const loginData = window.localStorage.getItem("loginData");
+    if (loginData) {
+      router.replace("/dashboard");
+      return;
     }
-  }, []);
+
+    const handleBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+  }, [router]);
 
   async function handleLogin(e) {
     e.preventDefault();
 
-    if (!unit || !password) {
-      Swal.fire("Oops", "Unit dan password wajib diisi", "warning");
+    if (!unit.trim() || !password) {
+      Swal.fire("Perhatian", "Unit / Username dan password wajib diisi.", "warning");
       return;
     }
 
@@ -28,14 +40,14 @@ export default function LoginPage() {
       setLoading(true);
 
       const res = await apiPost("login", {
-        username: unit,
-        password: password
+        username: unit.trim(),
+        password: password,
       });
 
       const result = res?.data ?? res?.result ?? res;
 
       if (!result?.success) {
-        Swal.fire("Gagal", "Unit atau password salah", "error");
+        Swal.fire("Login Gagal", "Unit atau password salah.", "error");
         return;
       }
 
@@ -44,12 +56,12 @@ export default function LoginPage() {
       Swal.fire({
         icon: "success",
         title: "Login Berhasil",
-        timer: 900,
+        text: `Selamat datang, ${result.nama || result.unit}`,
+        timer: 1000,
         showConfirmButton: false,
       });
 
       router.push("/dashboard");
-
     } catch (err) {
       Swal.fire("Error", err.message || "Tidak dapat terhubung ke server", "error");
     } finally {
@@ -57,83 +69,154 @@ export default function LoginPage() {
     }
   }
 
+  async function handleInstallPwa() {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const choice = await deferredPrompt.userChoice;
+    if (choice?.outcome === "accepted") {
+      setDeferredPrompt(null);
+    }
+  }
+
   return (
-    <div style={{
-      background: 'linear-gradient(135deg, #0d6efd, #1e90ff)',
-      height: '100vh',
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center'
-    }}>
-      <div style={{
-        maxWidth: 380,
-        width: "100%",
-        background: "#fff",
-        padding: 25,
-        borderRadius: 18,
-        boxShadow: "0 6px 20px rgba(0,0,0,0.15)"
-      }}>
-        
-        {/* ====== LOGO FO⚡MET ====== */}
+    <div className="login-page">
+      <div className="login-card">
+        {/* Logo FO⚡MET */}
         <div className="text-center mb-4">
+          <div className="brand-badge mb-2">
+            <span style={{ color: "#1d4ed8" }}>FO</span>
+            <span style={{ color: "#f59e0b", margin: "0 2px" }}>⚡</span>
+            <span style={{ color: "#1d4ed8" }}>MET</span>
+          </div>
+          <div className="brand-subtitle">Form Setting Meter</div>
+          <p className="text-muted mb-0 mt-1" style={{ fontSize: 12 }}>
+            Silakan masuk menggunakan akun Unit atau Admin
+          </p>
+        </div>
 
-<div style={{
-  display: "flex",
-  justifyContent: "center",
-  alignItems: "center",
-  fontWeight: 800,
-  fontSize: 40,
-  letterSpacing: 0,
-}}>
-  <span style={{ color: "#0d6efd", marginRight: 0 }}>FO</span>
-
-  <span 
-    style={{
-      color: "orange",
-      fontSize: 40,
-      fontWeight: 900,
-      margin: "0 2px"   // ⚡ JARAK PALING MINIMAL
-    }}
-  >
-    ⚡
-  </span>
-
-  <span style={{ color: "#0d6efd", marginLeft: 0 }}>MET</span>
-</div>
-
-<div style={{
-  marginTop: "-6px",
-  fontSize: 15,
-  fontWeight: "bold",
-  color: "#333"
-}}>
-  Form Setting Meter
-</div>
-
-</div>
-
-        {/* FORM */}
+        {/* Form Login */}
         <form onSubmit={handleLogin}>
-          <input
-            type="text"
-            placeholder="Unit / admin"
-            className="form-control mb-3"
-            value={unit}
-            onChange={e => setUnit(e.target.value)}
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            className="form-control mb-3"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-          />
+          <div className="mb-3">
+            <label htmlFor="login-unit" className="form-label">
+              Unit / Username
+            </label>
+            <div className="input-group">
+              <span className="input-group-text bg-light text-muted">
+                <i className="bi bi-person"></i>
+              </span>
+              <input
+                id="login-unit"
+                name="username"
+                type="text"
+                autoComplete="username"
+                placeholder="Contoh: 17110 atau admintgk"
+                className="form-control"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                disabled={loading}
+              />
+            </div>
+          </div>
 
-          <button className="btn btn-primary w-100" type="submit" disabled={loading}>
-            {loading ? "Memproses..." : "Masuk"}
+          <div className="mb-4">
+            <label htmlFor="login-password" className="form-label">
+              Password
+            </label>
+            <div className="input-group">
+              <span className="input-group-text bg-light text-muted">
+                <i className="bi bi-lock"></i>
+              </span>
+              <input
+                id="login-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Masukkan password"
+                className="form-control"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={loading}
+              />
+              <button
+                type="button"
+                className="btn btn-outline-secondary"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label="Tampilkan atau sembunyikan password"
+                tabIndex={-1}
+              >
+                <i className={`bi ${showPassword ? "bi-eye-slash" : "bi-eye"}`}></i>
+              </button>
+            </div>
+          </div>
+
+          <button
+            className="btn btn-primary w-100 py-2 fw-bold"
+            type="submit"
+            disabled={loading}
+            style={{ fontSize: 14 }}
+          >
+            {loading ? (
+              <>
+                <span className="spinner-border spinner-border-sm me-2" role="status"></span>
+                Memproses...
+              </>
+            ) : (
+              <>
+                <i className="bi bi-box-arrow-in-right me-1"></i> Masuk
+              </>
+            )}
           </button>
         </form>
+
+        {deferredPrompt && (
+          <div className="mt-3 pt-3 border-top text-center">
+            <button
+              type="button"
+              className="btn btn-outline-primary btn-sm w-100"
+              onClick={handleInstallPwa}
+            >
+              <i className="bi bi-laptop me-1"></i> Install FO-MET di Laptop / HP
+            </button>
+          </div>
+        )}
       </div>
+
+      <style jsx>{`
+        .login-page {
+          min-height: 100vh;
+          width: 100%;
+          padding: 20px;
+          background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 55%, #0284c7 100%);
+          display: flex;
+          justify-content: center;
+          align-items: center;
+        }
+
+        .login-card {
+          max-width: 400px;
+          width: 100%;
+          background: #ffffff;
+          padding: 32px 28px;
+          border-radius: 20px;
+          box-shadow: 0 24px 60px rgba(15, 23, 42, 0.32);
+        }
+
+        .brand-badge {
+          display: inline-flex;
+          justify-content: center;
+          align-items: center;
+          font-weight: 900;
+          font-size: 38px;
+          letter-spacing: -1px;
+          line-height: 1;
+        }
+
+        .brand-subtitle {
+          font-size: 14px;
+          font-weight: 700;
+          color: #1e293b;
+        }
+      `}</style>
     </div>
   );
 }
