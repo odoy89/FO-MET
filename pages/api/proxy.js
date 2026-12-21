@@ -186,11 +186,18 @@ export default async function handler(req, res) {
     });
   }
 
-  // Kunci proteksi sisi server: akun VIEWER tidak boleh melakukan aksi tulis/hapus
-  const reqRole = String(req.body?.role || req.body?.roleLogin || "")
+  // Kunci proteksi sisi server: akun VIEWER (berdasarkan actorRole / roleLogin) tidak boleh melakukan aksi tulis/hapus
+  // Note: jangan pakai req.body.role untuk tambahUser karena itu role user baru yang sedang dibuat oleh Admin
+  const actorRole = String(
+    req.body?.actorRole ||
+      req.body?.roleLogin ||
+      (action === "tambahUser" ? "" : req.body?.role) ||
+      ""
+  )
     .trim()
     .toUpperCase();
-  if (reqRole === "VIEWER" && WRITE_ACTIONS.has(action)) {
+
+  if (actorRole === "VIEWER" && WRITE_ACTIONS.has(action)) {
     return res.status(403).json({
       success: false,
       error: "Akun VIEWER hanya memiliki akses lihat saja (read-only).",
@@ -207,10 +214,12 @@ export default async function handler(req, res) {
   }
 
   // Pisahkan metadata push/viewer agar payload ke Apps Script tetap 100% asli
-  const { notifMeta, senderToken, viewerNama, ...gasBody } = req.body || {};
+  const { notifMeta, senderToken, viewerNama, actorRole: _ignoredActorRole, ...gasBody } =
+    req.body || {};
 
   // Untuk VIEWER pada getPOData: minta data lengkap ke Apps Script lalu saring ketat di server sesuai scope UP3/UID
-  const isViewerFetch = action === "getPOData" && reqRole === "VIEWER";
+  const reqDataRole = String(gasBody.role || actorRole || "").trim().toUpperCase();
+  const isViewerFetch = action === "getPOData" && reqDataRole === "VIEWER";
   const outgoingBody = isViewerFetch
     ? { ...gasBody, role: "ADMINISTRATOR" }
     : gasBody;
