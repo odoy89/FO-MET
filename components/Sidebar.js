@@ -6,6 +6,7 @@ import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import {
   clearNotificationHistory,
+  getLiveBellData,
   getNotificationHistory,
   getNotificationPermission,
   getStoredFcmToken,
@@ -39,6 +40,7 @@ export default function Sidebar({ children, loginData }) {
   const [notifPermission, setNotifPermission] = useState("default");
   const [fcmActive, setFcmActive] = useState(false);
   const [notifications, setNotifications] = useState([]);
+  const [liveBell, setLiveBell] = useState({ totalPending: 0, pendingItems: [], recentCompleted: [] });
   const notifDropdownRef = useRef(null);
 
   const isAdmin =
@@ -90,6 +92,7 @@ export default function Sidebar({ children, loginData }) {
 
     const syncNotifs = async () => {
       setNotifications(getNotificationHistory(loginData));
+      setLiveBell(getLiveBellData(loginData));
       const perm = await getNotificationPermission();
       setNotifPermission(perm);
       setFcmActive(Boolean(getStoredFcmToken()));
@@ -155,7 +158,10 @@ export default function Sidebar({ children, loginData }) {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [notifOpen]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  // Untuk Admin UP3: badge merah menunjukkan jumlah PO yang masih berstatus "Belum" (hilang otomatis setelah disetting "Sudah")
+  // Untuk User Unit: badge merah menunjukkan jumlah notifikasi status "Sudah" baru yang belum dibaca
+  const unreadUserCount = notifications.filter((n) => !n.read).length;
+  const badgeCount = isAdmin ? liveBell.totalPending : unreadUserCount;
 
   async function handleEnableNotification() {
     const perm = await requestNotificationPermission();
@@ -180,7 +186,9 @@ export default function Sidebar({ children, loginData }) {
   }
 
   function handleClickNotificationItem(item) {
-    markAllNotificationsRead(loginData);
+    if (!isAdmin) {
+      markAllNotificationsRead(loginData);
+    }
     setNotifOpen(false);
     if (!item?.idpel) return;
 
@@ -188,6 +196,15 @@ export default function Sidebar({ children, loginData }) {
       window.dispatchEvent(new CustomEvent("fomet:focus-idpel", { detail: { idpel: item.idpel } }));
     } else {
       router.push(`/dashboard?search=${encodeURIComponent(item.idpel)}`);
+    }
+  }
+
+  function handleFilterStatusFromBell(statusValue) {
+    setNotifOpen(false);
+    if (router.pathname === "/dashboard") {
+      window.dispatchEvent(new CustomEvent("fomet:filter-status", { detail: { status: statusValue } }));
+    } else {
+      router.push(`/dashboard?status=${encodeURIComponent(statusValue)}`);
     }
   }
 
@@ -296,7 +313,7 @@ export default function Sidebar({ children, loginData }) {
                 style={{ width: 36, height: 34 }}
                 onClick={() => {
                   setNotifOpen((prev) => !prev);
-                  if (!notifOpen && unreadCount > 0) {
+                  if (!notifOpen && !isAdmin && unreadUserCount > 0) {
                     markAllNotificationsRead(loginData);
                   }
                 }}
@@ -304,15 +321,15 @@ export default function Sidebar({ children, loginData }) {
                 aria-label="Buka notifikasi"
               >
                 <i
-                  className={`bi ${notifPermission === "granted" ? "bi-bell-fill text-primary" : "bi-bell text-secondary"}`}
+                  className={`bi ${badgeCount > 0 ? "bi-bell-fill text-danger" : notifPermission === "granted" ? "bi-bell-fill text-primary" : "bi-bell text-secondary"}`}
                   style={{ fontSize: 15 }}
                 ></i>
-                {unreadCount > 0 ? (
+                {badgeCount > 0 ? (
                   <span
                     className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
                     style={{ fontSize: 9.5, padding: "2px 5px" }}
                   >
-                    {unreadCount > 9 ? "9+" : unreadCount}
+                    {badgeCount > 99 ? "99+" : badgeCount}
                   </span>
                 ) : notifPermission === "granted" ? (
                   <span
@@ -327,12 +344,15 @@ export default function Sidebar({ children, loginData }) {
                   <div className="p-3 border-bottom bg-light d-flex justify-content-between align-items-center">
                     <div>
                       <div className="fw-bold text-dark" style={{ fontSize: 13 }}>
-                        <i className="bi bi-bell-fill text-primary me-1"></i> Notifikasi FO-MET
+                        <i className="bi bi-bell-fill text-primary me-1"></i>
+                        {isAdmin
+                          ? `PO Belum Disetting (${liveBell.totalPending})`
+                          : "Notifikasi Setting Meter"}
                       </div>
                       <small className="text-muted" style={{ fontSize: 11 }}>
                         {isAdmin
-                          ? "Notif otomatis saat Data PO Baru masuk (UP3 Anda)"
-                          : "Notif otomatis saat status berubah menjadi Sudah"}
+                          ? "Tetap tampil sampai ditandai Sudah • klik untuk langsung proses"
+                          : "Notif otomatis saat status meteran unit Anda menjadi Sudah"}
                       </small>
                     </div>
                   </div>
@@ -355,71 +375,174 @@ export default function Sidebar({ children, loginData }) {
                     )}
                   </div>
 
-                  {/* History List */}
-                  <div style={{ maxHeight: 280, overflowY: "auto" }}>
-                    {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-muted" style={{ fontSize: 12 }}>
-                        <i className="bi bi-bell-slash d-block fs-4 mb-1 opacity-50"></i>
-                        Belum ada notifikasi baru.
-                      </div>
-                    ) : (
-                      notifications.map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          className="notif-item w-100 text-start border-0 border-bottom"
-                          onClick={() => handleClickNotificationItem(n)}
-                        >
-                          <div className="d-flex align-items-start gap-2">
-                            <span
-                              className={`badge rounded-circle p-2 ${
-                                n.type === "status_sudah"
-                                  ? "bg-success-subtle text-success"
-                                  : "bg-primary-subtle text-primary"
-                              }`}
-                            >
-                              <i
-                                className={`bi ${
-                                  n.type === "status_sudah" ? "bi-check-lg" : "bi-lightning-fill"
+                  {/* List Area */}
+                  <div style={{ maxHeight: 320, overflowY: "auto" }}>
+                    {isAdmin ? (
+                      liveBell.pendingItems.length === 0 ? (
+                        <div className="p-4 text-center text-muted" style={{ fontSize: 12 }}>
+                          <i className="bi bi-check-circle-fill text-success d-block fs-4 mb-1"></i>
+                          Semua PO di wilayah UP3 Anda sudah selesai disetting!
+                        </div>
+                      ) : (
+                        liveBell.pendingItems.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className="notif-item w-100 text-start border-0 border-bottom"
+                            onClick={() => handleClickNotificationItem(n)}
+                          >
+                            <div className="d-flex align-items-start gap-2">
+                              <span
+                                className={`badge rounded-circle p-2 ${
+                                  n.isToday
+                                    ? "bg-danger-subtle text-danger"
+                                    : "bg-warning-subtle text-warning"
                                 }`}
-                              ></i>
-                            </span>
-                            <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                              <div className="fw-bold text-dark text-truncate" style={{ fontSize: 12 }}>
-                                {n.title}
-                              </div>
-                              <div className="text-muted" style={{ fontSize: 11.5, lineHeight: 1.35 }}>
-                                {n.body}
-                              </div>
-                              <div className="text-muted mt-1" style={{ fontSize: 10 }}>
-                                {formatNotifTime(n.createdAt)}
+                              >
+                                <i className="bi bi-lightning-fill"></i>
+                              </span>
+                              <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                                <div className="d-flex justify-content-between align-items-center gap-1">
+                                  <div className="fw-bold text-dark text-truncate" style={{ fontSize: 12 }}>
+                                    {n.title}
+                                  </div>
+                                  {n.isToday && (
+                                    <span className="badge bg-danger" style={{ fontSize: 9 }}>
+                                      BARU
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-muted text-truncate" style={{ fontSize: 11.5 }}>
+                                  {n.body}
+                                </div>
+                                <div className="d-flex justify-content-between align-items-center mt-1">
+                                  <span className="text-muted" style={{ fontSize: 10 }}>
+                                    <i className="bi bi-calendar3 me-1"></i>
+                                    {n.tanggal || "-"}
+                                  </span>
+                                  <span className="badge bg-danger-subtle text-danger" style={{ fontSize: 9.5 }}>
+                                    Belum Disetting
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </button>
-                      ))
+                          </button>
+                        ))
+                      )
+                    ) : notifications.length === 0 && liveBell.recentCompleted.length === 0 ? (
+                      <div className="p-4 text-center text-muted" style={{ fontSize: 12 }}>
+                        <i className="bi bi-bell-slash d-block fs-4 mb-1 opacity-50"></i>
+                        Belum ada notifikasi status Sudah.
+                      </div>
+                    ) : (
+                      <>
+                        {notifications.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className="notif-item w-100 text-start border-0 border-bottom"
+                            style={{ background: n.read ? "#ffffff" : "#f0fdf4" }}
+                            onClick={() => handleClickNotificationItem(n)}
+                          >
+                            <div className="d-flex align-items-start gap-2">
+                              <span className="badge rounded-circle p-2 bg-success-subtle text-success">
+                                <i className="bi bi-check-lg"></i>
+                              </span>
+                              <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                                <div className="fw-bold text-dark text-truncate" style={{ fontSize: 12 }}>
+                                  {n.title}
+                                </div>
+                                <div className="text-muted" style={{ fontSize: 11.5, lineHeight: 1.35 }}>
+                                  {n.body}
+                                </div>
+                                <div className="text-muted mt-1" style={{ fontSize: 10 }}>
+                                  {formatNotifTime(n.createdAt)}
+                                </div>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                        {liveBell.recentCompleted.length > 0 && (
+                          <>
+                            <div
+                              className="px-3 py-1 bg-light border-bottom fw-bold text-muted"
+                              style={{ fontSize: 10.5 }}
+                            >
+                              TERBARU SELESAI DISETTING (STATUS SUDAH)
+                            </div>
+                            {liveBell.recentCompleted.map((n) => (
+                              <button
+                                key={n.id}
+                                type="button"
+                                className="notif-item w-100 text-start border-0 border-bottom"
+                                onClick={() => handleClickNotificationItem(n)}
+                              >
+                                <div className="d-flex align-items-start gap-2">
+                                  <span className="badge rounded-circle p-2 bg-success-subtle text-success">
+                                    <i className="bi bi-check-circle-fill"></i>
+                                  </span>
+                                  <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                                    <div className="d-flex justify-content-between align-items-center gap-1">
+                                      <div className="fw-bold text-dark text-truncate" style={{ fontSize: 12 }}>
+                                        {n.title}
+                                      </div>
+                                      {n.isToday && (
+                                        <span className="badge bg-success" style={{ fontSize: 9 }}>
+                                          HARI INI
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-muted text-truncate" style={{ fontSize: 11.5 }}>
+                                      {n.body}
+                                    </div>
+                                    <div className="text-muted mt-1" style={{ fontSize: 10 }}>
+                                      {n.tanggal || "-"}
+                                    </div>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </>
                     )}
                   </div>
 
-                  {notifications.length > 0 && (
-                    <div className="px-3 py-2 bg-light border-top d-flex justify-content-between">
-                      <button
-                        type="button"
-                        className="btn btn-link btn-sm p-0 text-decoration-none"
-                        style={{ fontSize: 11.5 }}
-                        onClick={() => markAllNotificationsRead(loginData)}
-                      >
-                        Tandai dibaca
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-link btn-sm p-0 text-danger text-decoration-none"
-                        style={{ fontSize: 11.5 }}
-                        onClick={() => clearNotificationHistory(loginData)}
-                      >
-                        Bersihkan
-                      </button>
-                    </div>
+                  {isAdmin ? (
+                    liveBell.totalPending > 0 && (
+                      <div className="px-3 py-2 bg-light border-top text-center">
+                        <button
+                          type="button"
+                          className="btn btn-outline-danger btn-sm w-100"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() => handleFilterStatusFromBell("Belum")}
+                        >
+                          <i className="bi bi-funnel me-1"></i>
+                          Filter Semua Status &quot;Belum&quot; ({liveBell.totalPending})
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    notifications.length > 0 && (
+                      <div className="px-3 py-2 bg-light border-top d-flex justify-content-between">
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-decoration-none"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() => markAllNotificationsRead(loginData)}
+                        >
+                          Tandai dibaca
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-danger text-decoration-none"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() => clearNotificationHistory(loginData)}
+                        >
+                          Bersihkan
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
               )}

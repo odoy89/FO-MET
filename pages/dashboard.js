@@ -276,7 +276,7 @@ export default function DashboardPage() {
     return () => clearInterval(timer);
   }, [loginData, reloadPOOnly]);
 
-  // ====== FOKUS IDPEL SAAT KLIK NOTIFIKASI ======
+  // ====== FOKUS IDPEL / FILTER STATUS SAAT KLIK NOTIFIKASI ======
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -285,25 +285,41 @@ export default function DashboardPage() {
       setFilters((f) => ({ ...f, search: querySearch.trim() }));
     }
 
+    const queryStatus = router.query?.status;
+    if (typeof queryStatus === "string" && queryStatus.trim()) {
+      setFilters((f) => ({ ...f, status: queryStatus.trim(), search: "" }));
+    }
+
     const onFocusIdpel = (e) => {
       const idpel = e?.detail?.idpel;
       if (idpel) {
-        setFilters((f) => ({ ...f, search: String(idpel).trim() }));
+        setFilters((f) => ({ ...f, search: String(idpel).trim(), status: "" }));
+        const tableEl = document.getElementById("table-area");
+        if (tableEl) tableEl.scrollIntoView({ behavior: "smooth" });
+      }
+    };
+
+    const onFilterStatus = (e) => {
+      const status = e?.detail?.status;
+      if (status) {
+        setFilters((f) => ({ ...f, status: String(status).trim(), search: "" }));
         const tableEl = document.getElementById("table-area");
         if (tableEl) tableEl.scrollIntoView({ behavior: "smooth" });
       }
     };
 
     window.addEventListener("fomet:focus-idpel", onFocusIdpel);
+    window.addEventListener("fomet:filter-status", onFilterStatus);
     const onPushReceived = () => {
       reloadPOOnly({ notify: false }).catch(() => {});
     };
     window.addEventListener("fomet:po-push-received", onPushReceived);
     return () => {
       window.removeEventListener("fomet:focus-idpel", onFocusIdpel);
+      window.removeEventListener("fomet:filter-status", onFilterStatus);
       window.removeEventListener("fomet:po-push-received", onPushReceived);
     };
-  }, [router.query?.search, reloadPOOnly]);
+  }, [router.query?.search, router.query?.status, reloadPOOnly]);
 
   async function handleRefresh() {
     if (!loginData || refreshing) return;
