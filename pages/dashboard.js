@@ -923,6 +923,9 @@ export default function DashboardPage() {
           unit: String(r[1] || "").trim().replace(/\s/g, ""),
           idpel: String(r[3] || "").trim(),
           nama: String(r[4] || "").trim(),
+          tarif: String(r[5] || "").trim(),
+          daya: String(r[6] || "").trim(),
+          peruntukan: String(r[11] || "").trim(),
           sn: String(r[9] || "").trim(),
         },
       });

@@ -75,15 +75,20 @@ async function triggerPushForNewPO(rows, senderToken = "") {
 
     if (matchedRows.length === 1) {
       const r = matchedRows[0];
-      title = `⚡ Data PO Baru Masuk (Unit ${firstUnit || "-"})`;
-      body = `IDPEL ${firstIdpel || "-"} — ${r.nama || "-"} (${r.peruntukan || "PO"})`;
+      const tarif = String(r.tarif || "").trim();
+      const daya = String(r.daya || "").trim();
+      const td = [tarif, daya ? `${daya} VA` : ""].filter(Boolean).join("/");
+      const peruntukan = String(r.peruntukan || "PO").trim();
+      title = `⚡ PO Baru • Unit ${firstUnit || "-"} (${peruntukan})`;
+      body = `${r.nama || "-"}${td ? ` • ${td}` : ""} • IDPEL ${firstIdpel || "-"}`;
     } else {
-      const preview = matchedRows
-        .slice(0, 2)
-        .map((x) => `${x.unit || "-"}/${x.idpel || x.nama || "-"}`)
-        .join(", ");
+      const first = matchedRows[0];
+      const tarif = String(first?.tarif || "").trim();
+      const daya = String(first?.daya || "").trim();
+      const td = [tarif, daya ? `${daya} VA` : ""].filter(Boolean).join("/");
+      const peruntukan = String(first?.peruntukan || "PO").trim();
       title = `⚡ ${matchedRows.length} Data PO Baru Masuk`;
-      body = `${preview}${matchedRows.length > 2 ? ` dan ${matchedRows.length - 2} lainnya` : ""}`;
+      body = `Unit ${firstUnit || "-"} • ${first?.nama || "-"}${td ? ` (${td})` : ""} (${peruntukan}) & ${matchedRows.length - 1} lainnya`;
     }
 
     const bucketKey = `${title}|||${body}`;
@@ -134,11 +139,15 @@ async function triggerPushForStatusSudah(notifMeta) {
 
   const idpel = String(notifMeta?.idpel || "").trim();
   const nama = String(notifMeta?.nama || "").trim();
+  const tarif = String(notifMeta?.tarif || "").trim();
+  const daya = String(notifMeta?.daya || "").trim();
+  const peruntukan = String(notifMeta?.peruntukan || "PO").trim();
   const sn = String(notifMeta?.sn || "").trim();
+  const td = [tarif, daya ? `${daya} VA` : ""].filter(Boolean).join("/");
 
   await sendPushToTokens(tokens, {
-    title: "✅ Setting Meter Selesai (Sudah)",
-    body: `IDPEL ${idpel || "-"} — ${nama || "-"}${sn ? ` • SN: ${sn}` : ""}`,
+    title: `✅ Selesai (Sudah) • Unit ${unit} (${peruntukan})`,
+    body: `${nama || "-"}${td ? ` • ${td}` : ""} • IDPEL ${idpel || "-"}${sn ? ` • SN: ${sn}` : ""}`,
     data: {
       type: "status_sudah",
       idpel,

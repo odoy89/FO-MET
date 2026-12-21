@@ -412,7 +412,26 @@ export default function Sidebar({ children, loginData }) {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-muted text-truncate" style={{ fontSize: 11.5 }}>
+                                <div className="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                  {n.tarifDaya && (
+                                    <span className="badge bg-light text-dark border" style={{ fontSize: 10 }}>
+                                      {n.tarifDaya}
+                                    </span>
+                                  )}
+                                  {n.peruntukan && (
+                                    <span
+                                      className={`badge ${
+                                        n.peruntukan === "PBPD"
+                                          ? "bg-primary-subtle text-primary"
+                                          : "bg-danger-subtle text-danger"
+                                      }`}
+                                      style={{ fontSize: 10 }}
+                                    >
+                                      {n.peruntukan}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-muted text-truncate mt-1" style={{ fontSize: 11 }}>
                                   {n.body}
                                 </div>
                                 <div className="d-flex justify-content-between align-items-center mt-1">
@@ -492,11 +511,36 @@ export default function Sidebar({ children, loginData }) {
                                         </span>
                                       )}
                                     </div>
-                                    <div className="text-muted text-truncate" style={{ fontSize: 11.5 }}>
+                                    <div className="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                      {n.tarifDaya && (
+                                        <span className="badge bg-light text-dark border" style={{ fontSize: 10 }}>
+                                          {n.tarifDaya}
+                                        </span>
+                                      )}
+                                      {n.peruntukan && (
+                                        <span
+                                          className={`badge ${
+                                            n.peruntukan === "PBPD"
+                                              ? "bg-primary-subtle text-primary"
+                                              : "bg-danger-subtle text-danger"
+                                          }`}
+                                          style={{ fontSize: 10 }}
+                                        >
+                                          {n.peruntukan}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-muted text-truncate mt-1" style={{ fontSize: 11 }}>
                                       {n.body}
                                     </div>
-                                    <div className="text-muted mt-1" style={{ fontSize: 10 }}>
-                                      {n.tanggal || "-"}
+                                    <div className="d-flex justify-content-between align-items-center mt-1">
+                                      <span className="text-muted" style={{ fontSize: 10 }}>
+                                        <i className="bi bi-calendar3 me-1"></i>
+                                        {n.tanggal || "-"}
+                                      </span>
+                                      <span className="badge bg-success-subtle text-success" style={{ fontSize: 9.5 }}>
+                                        Sudah Selesai
+                                      </span>
                                     </div>
                                   </div>
                                 </div>
