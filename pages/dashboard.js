@@ -1,16 +1,10 @@
 // pages/dashboard.js
 
-const ADMIN_UNIT_SCOPE = {
-  "ADMIN UP3 TANJUNG KARANG": ["17100", "17110", "17120", "17130", "17131", "17150", "17180"],
-  "ADMIN UP3 PRINGSEWU": ["17400", "17410", "17420", "17430", "17440"],
-  "ADMIN UP3 KOTABUMI": ["17300", "17330", "17340", "17350", "17360", "17370"],
-  "ADMIN UP3 METRO": ["17200", "17210", "17220", "17270", "17280"],
-};
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import Swal from "sweetalert2";
 import Sidebar from "../components/Sidebar";
+import { ADMIN_UNIT_SCOPE, getScopeUnitsForAccount, normalizeNamaAdmin } from "../lib/adminScope";
 
 import { Bar, Line } from "react-chartjs-2";
 import {
@@ -60,12 +54,13 @@ function getRowNumber(r) {
   return null;
 }
 
-function filterRowsByScope(rows, isAdmin, namaUser, userUnit) {
-  const allowedUnits = ADMIN_UNIT_SCOPE[namaUser] || [];
+function filterRowsByScope(rows, roleLogin, namaUser, userUnit) {
+  const isAdminOrViewer = roleLogin === "ADMINISTRATOR" || roleLogin === "VIEWER";
+  const allowedUnits = isAdminOrViewer ? getScopeUnitsForAccount(namaUser, userUnit) : [];
   return (rows || []).filter((row) => {
     if (!Array.isArray(row) || row.length < 13) return false;
     const cleanUnit = String(row[1] || "").trim().replace(/\s/g, "");
-    if (!isAdmin) {
+    if (!isAdminOrViewer) {
       return userUnit ? cleanUnit === userUnit : true;
     }
     if (allowedUnits.length && !allowedUnits.includes(cleanUnit)) {
@@ -135,14 +130,12 @@ export default function DashboardPage() {
 
   const roleLogin = (loginData?.role || "USER").toString().trim().toUpperCase();
   const isAdmin = roleLogin === "ADMINISTRATOR";
+  const isViewer = roleLogin === "VIEWER";
+  const isAdminOrViewer = isAdmin || isViewer;
   const userUnit = (loginData?.unit || "").toString().trim().replace(/\s/g, "");
   const rawNama = loginData?.nama || loginData?.unit || "User";
 
-  const namaUser = rawNama
-    .toUpperCase()
-    .replace("(ADMINISTRATOR)", "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const namaUser = normalizeNamaAdmin(rawNama, userUnit);
 
   // Opsi unik Tarif & Daya (tanpa duplikat dan tanpa string kosong)
   const tarifOptions = useMemo(() => {
@@ -200,18 +193,19 @@ export default function DashboardPage() {
       const poRes = await apiPost("getPOData", {
         unit: loginData.unit,
         role: loginData.role,
+        viewerNama: loginData.nama || loginData.unit,
       });
       const normalized = normalizePORows(poRes?.data);
       setAllData(normalized);
 
-      const scoped = filterRowsByScope(normalized, isAdmin, namaUser, userUnit);
+      const scoped = filterRowsByScope(normalized, roleLogin, namaUser, userUnit);
       if (notify) {
         await checkAndNotifyPOChanges(scoped, loginData);
       } else {
         saveSnapshotSilently(scoped, loginData);
       }
     },
-    [loginData, isAdmin, namaUser, userUnit]
+    [loginData, roleLogin, namaUser, userUnit]
   );
 
   useEffect(() => {
@@ -226,6 +220,7 @@ export default function DashboardPage() {
           apiPost("getPOData", {
             unit: loginData.unit,
             role: loginData.role,
+            viewerNama: loginData.nama || loginData.unit,
           }),
           apiPost("getTarifOptions"),
           apiPost("getTarifData"),
@@ -237,7 +232,7 @@ export default function DashboardPage() {
         const normalized = normalizePORows(poRes?.data);
         setAllData(normalized);
 
-        const scoped = filterRowsByScope(normalized, isAdmin, namaUser, userUnit);
+        const scoped = filterRowsByScope(normalized, roleLogin, namaUser, userUnit);
         await checkAndNotifyPOChanges(scoped, loginData);
 
         const rawUnits = Array.isArray(optRes?.data?.units) ? optRes.data.units : [];
@@ -260,7 +255,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [loginData, isAdmin, namaUser, userUnit]);
+  }, [loginData, roleLogin, namaUser, userUnit]);
 
   // ====== AUTO-POLLING NOTIFIKASI SETIAP 30 DETIK ======
   useEffect(() => {
@@ -350,10 +345,10 @@ export default function DashboardPage() {
     setCurrentPage(1);
   }, [filters, pageSize]);
 
-  // ====== 3. DATA DALAM SCOPE USER/ADMIN ======
+  // ====== 3. DATA DALAM SCOPE USER/ADMIN/VIEWER ======
   const scopedData = useMemo(() => {
-    return filterRowsByScope(allData, isAdmin, namaUser, userUnit);
-  }, [allData, isAdmin, namaUser, userUnit]);
+    return filterRowsByScope(allData, roleLogin, namaUser, userUnit);
+  }, [allData, roleLogin, namaUser, userUnit]);
 
   // ====== 4. FILTER TABEL ======
   const filteredTableData = useMemo(() => {
@@ -423,10 +418,10 @@ export default function DashboardPage() {
   }, [filteredTableData, safePage, pageSize]);
 
   const renderUnitOptions = () => {
-    if (!isAdmin) {
+    if (!isAdminOrViewer) {
       return userUnit ? <option value={userUnit}>{userUnit}</option> : null;
     }
-    const allowedUnits = ADMIN_UNIT_SCOPE[namaUser] || [];
+    const allowedUnits = getScopeUnitsForAccount(namaUser, userUnit);
     if (allowedUnits.length > 0) {
       return allowedUnits.map((u) => (
         <option key={u} value={u}>
@@ -1037,9 +1032,16 @@ export default function DashboardPage() {
         {/* TOP PAGE HEADER */}
         <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
           <div>
-            <h4 className="mb-0 fw-bold text-dark" style={{ letterSpacing: -0.3 }}>
-              Dashboard Monitoring PO Setting Meter
-            </h4>
+            <div className="d-flex align-items-center flex-wrap gap-2">
+              <h4 className="mb-0 fw-bold text-dark" style={{ letterSpacing: -0.3 }}>
+                Dashboard Monitoring PO Setting Meter
+              </h4>
+              {isViewer && (
+                <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle px-2 py-1">
+                  <i className="bi bi-eye-fill me-1"></i> Mode Lihat Saja (Viewer)
+                </span>
+              )}
+            </div>
             <small className="text-muted">
               Ringkasan progres PBPD & HAR, grafik tren, serta pengelolaan data KWh meter
             </small>
@@ -1054,17 +1056,19 @@ export default function DashboardPage() {
               <i className={`bi bi-arrow-clockwise ${refreshing ? "spin-icon" : ""}`}></i>
               <span>{refreshing ? "Memuat..." : "Refresh"}</span>
             </button>
-            <button
-              type="button"
-              className="btn btn-primary d-inline-flex align-items-center gap-1 shadow-sm"
-              onClick={() => {
-                setFormRows([createEmptyRow()]);
-                setShowModalForm(true);
-              }}
-            >
-              <i className="bi bi-plus-lg"></i>
-              <span>Tambah Data</span>
-            </button>
+            {!isViewer && (
+              <button
+                type="button"
+                className="btn btn-primary d-inline-flex align-items-center gap-1 shadow-sm"
+                onClick={() => {
+                  setFormRows([createEmptyRow()]);
+                  setShowModalForm(true);
+                }}
+              >
+                <i className="bi bi-plus-lg"></i>
+                <span>Tambah Data</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1764,7 +1768,7 @@ export default function DashboardPage() {
                 className="form-select form-select-sm"
                 value={filters.unit}
                 onChange={(e) => setFilters((f) => ({ ...f, unit: e.target.value }))}
-                disabled={!isAdmin}
+                disabled={!isAdminOrViewer}
               >
                 <option value="">Semua Unit</option>
                 {renderUnitOptions()}
@@ -1823,20 +1827,20 @@ export default function DashboardPage() {
                   <th>Segel Kiri</th>
                   <th>Segel Kanan</th>
                   <th>Status</th>
-                  <th className="sticky-col-right text-center">Aksi</th>
+                  {!isViewer && <th className="sticky-col-right text-center">Aksi</th>}
                 </tr>
               </thead>
               <tbody>
                 {loadingData ? (
                   <tr>
-                    <td colSpan={19} className="text-center py-4 text-muted">
+                    <td colSpan={isViewer ? 18 : 19} className="text-center py-4 text-muted">
                       <span className="spinner-border spinner-border-sm me-2 text-primary"></span>
                       Memuat data PO dari server...
                     </td>
                   </tr>
                 ) : paginatedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={19} className="text-center py-4 text-muted">
+                    <td colSpan={isViewer ? 18 : 19} className="text-center py-4 text-muted">
                       <i className="bi bi-inbox fs-4 d-block mb-1"></i>
                       Tidak ada data yang cocok dengan filter.
                     </td>
@@ -1951,43 +1955,45 @@ export default function DashboardPage() {
                             </span>
                           )}
                         </td>
-                        <td className="sticky-col-right text-center">
-                          {isAdmin ? (
-                            <div className="d-flex flex-row gap-1 justify-content-center">
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary text-white border-0"
-                                onClick={() => handleEditRow(r)}
-                                title="Edit Data"
-                                aria-label="Edit Data"
-                              >
-                                <i className="bi bi-pencil"></i>
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-danger text-white border-0"
-                                onClick={() => handleDeleteRow(rowNumber)}
-                                title="Hapus Data"
-                                aria-label="Hapus Data"
-                              >
-                                <i className="bi bi-trash"></i>
-                              </button>
-                              {!isSudah && (
+                        {!isViewer && (
+                          <td className="sticky-col-right text-center">
+                            {isAdmin ? (
+                              <div className="d-flex flex-row gap-1 justify-content-center">
                                 <button
                                   type="button"
-                                  className="btn btn-sm btn-success text-white border-0"
-                                  onClick={() => handleMarkSudah(r)}
-                                  title="Tandai Sudah Selesai"
-                                  aria-label="Tandai Sudah Selesai"
+                                  className="btn btn-sm btn-primary text-white border-0"
+                                  onClick={() => handleEditRow(r)}
+                                  title="Edit Data"
+                                  aria-label="Edit Data"
                                 >
-                                  <i className="bi bi-check-lg"></i>
+                                  <i className="bi bi-pencil"></i>
                                 </button>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-muted">-</span>
-                          )}
-                        </td>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger text-white border-0"
+                                  onClick={() => handleDeleteRow(rowNumber)}
+                                  title="Hapus Data"
+                                  aria-label="Hapus Data"
+                                >
+                                  <i className="bi bi-trash"></i>
+                                </button>
+                                {!isSudah && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-success text-white border-0"
+                                    onClick={() => handleMarkSudah(r)}
+                                    title="Tandai Sudah Selesai"
+                                    aria-label="Tandai Sudah Selesai"
+                                  >
+                                    <i className="bi bi-check-lg"></i>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-muted">-</span>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })

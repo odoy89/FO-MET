@@ -3,13 +3,12 @@ import { useRouter } from "next/router";
 import Swal from "sweetalert2";
 import Sidebar from "../components/Sidebar";
 import { apiPost } from "../lib/api";
-
-const ADMIN_UNIT_SCOPE = {
-  "ADMIN UP3 TANJUNG KARANG": ["17100", "17110", "17120", "17130", "17131", "17150", "17180"],
-  "ADMIN UP3 PRINGSEWU": ["17400", "17410", "17420", "17430", "17440"],
-  "ADMIN UP3 KOTABUMI": ["17300", "17330", "17340", "17350", "17360", "17370"],
-  "ADMIN UP3 METRO": ["17200", "17210", "17220", "17270", "17280"],
-};
+import {
+  ADMIN_UNIT_SCOPE,
+  UP3_VIEWER_PRESETS,
+  getScopeUnitsForAccount,
+  normalizeNamaAdmin,
+} from "../lib/adminScope";
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -200,16 +199,28 @@ export default function SettingsPage() {
 
   const userUnit = String(loginData?.unit || "").trim();
   const rawNama = loginData?.nama || userUnit;
-  const namaUser = rawNama.toUpperCase().replace("(ADMINISTRATOR)", "").trim();
+  const namaUser = normalizeNamaAdmin(rawNama, userUnit);
   const isAdminSuper = userUnit === "admin" || userUnit === "uid";
-  const allowedUnits = ADMIN_UNIT_SCOPE[namaUser] || [];
+  const allowedUnits = getScopeUnitsForAccount(namaUser, userUnit);
+  const up3ViewerPreset = UP3_VIEWER_PRESETS[namaUser] || null;
 
   const q = searchText.trim().toLowerCase();
 
   const displayedUsers = users.filter((u) => {
     const unitStr = String(u.unit || "").trim().replace(/\s/g, "");
     const userUnitStr = String(userUnit).trim().replace(/\s/g, "");
-    const inScope = isAdminSuper || unitStr === userUnitStr || allowedUnits.includes(unitStr);
+    const uRole = String(u.role || "").trim().toUpperCase();
+    const uViewerScope = uRole === "VIEWER" ? getScopeUnitsForAccount(u.nama, u.unit) : [];
+    const isSameUp3Viewer =
+      uRole === "VIEWER" &&
+      allowedUnits.length > 0 &&
+      uViewerScope.length > 0 &&
+      uViewerScope.every((x) => allowedUnits.includes(x));
+    const inScope =
+      isAdminSuper ||
+      unitStr === userUnitStr ||
+      allowedUnits.includes(unitStr) ||
+      isSameUp3Viewer;
     if (!inScope) return false;
     if (!q) return true;
     return `${u.unit} ${u.nama} ${u.role}`.toLowerCase().includes(q);
@@ -309,12 +320,16 @@ export default function SettingsPage() {
                 <form onSubmit={handleAddUser} className="row g-2 align-items-end mb-4 pb-3 border-bottom">
                   <div className="col-md-3">
                     <label htmlFor="u-unit">Unit / Username</label>
-                    {isAdminSuper ? (
+                    {isAdminSuper || formUser.role === "VIEWER" ? (
                       <input
                         id="u-unit"
                         required
                         className="form-control"
-                        placeholder="Kode unit / username"
+                        placeholder={
+                          formUser.role === "VIEWER"
+                            ? up3ViewerPreset?.unit || "Contoh: viewuid / viewtgk"
+                            : "Kode unit / username"
+                        }
                         value={formUser.unit}
                         onChange={(e) => setFormUser({ ...formUser, unit: e.target.value })}
                       />
@@ -364,9 +379,22 @@ export default function SettingsPage() {
                       id="u-role"
                       className="form-select"
                       value={formUser.role}
-                      onChange={(e) => setFormUser({ ...formUser, role: e.target.value })}
+                      onChange={(e) => {
+                        const nextRole = e.target.value;
+                        if (nextRole === "VIEWER" && !isAdminSuper && up3ViewerPreset) {
+                          setFormUser({
+                            ...formUser,
+                            role: nextRole,
+                            unit: formUser.unit || up3ViewerPreset.unit,
+                            nama: formUser.nama || up3ViewerPreset.nama,
+                          });
+                        } else {
+                          setFormUser({ ...formUser, role: nextRole });
+                        }
+                      }}
                     >
                       <option value="USER">USER</option>
+                      <option value="VIEWER">VIEWER (Lihat Saja)</option>
                       <option value="ADMINISTRATOR">ADMINISTRATOR</option>
                     </select>
                   </div>
@@ -420,6 +448,8 @@ export default function SettingsPage() {
                                 className={`badge ${
                                   u.role === "ADMINISTRATOR"
                                     ? "bg-primary-subtle text-primary"
+                                    : u.role === "VIEWER"
+                                    ? "bg-info-subtle text-info-emphasis"
                                     : "bg-secondary-subtle text-secondary"
                                 }`}
                               >

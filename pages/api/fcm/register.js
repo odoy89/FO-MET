@@ -45,7 +45,9 @@ export default async function handler(req, res) {
 
   try {
     const scopeUnits =
-      role === "ADMINISTRATOR" ? getAdminScopeUnits(nama, unit) : [unit];
+      role === "ADMINISTRATOR" || role === "VIEWER"
+        ? getAdminScopeUnits(nama, unit)
+        : [unit];
 
     await db
       .collection("fcm_tokens")

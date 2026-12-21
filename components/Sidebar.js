@@ -43,10 +43,10 @@ export default function Sidebar({ children, loginData }) {
   const [liveBell, setLiveBell] = useState({ totalPending: 0, pendingItems: [], recentCompleted: [] });
   const notifDropdownRef = useRef(null);
 
-  const isAdmin =
-    String(loginData?.role || "")
-      .trim()
-      .toUpperCase() === "ADMINISTRATOR";
+  const roleUpper = String(loginData?.role || "USER").trim().toUpperCase();
+  const isAdmin = roleUpper === "ADMINISTRATOR";
+  const isViewer = roleUpper === "VIEWER";
+  const isMonitorRole = isAdmin || isViewer;
 
   const menu = [
     { name: "Dashboard", path: "/dashboard", icon: "bi-speedometer2" },
@@ -158,10 +158,10 @@ export default function Sidebar({ children, loginData }) {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [notifOpen]);
 
-  // Untuk Admin UP3: badge merah menunjukkan jumlah PO yang masih berstatus "Belum" (hilang otomatis setelah disetting "Sudah")
+  // Untuk Admin UP3 & Viewer UP3/UID: badge merah menunjukkan jumlah PO yang masih berstatus "Belum"
   // Untuk User Unit: badge merah menunjukkan jumlah notifikasi status "Sudah" baru yang belum dibaca
   const unreadUserCount = notifications.filter((n) => !n.read).length;
-  const badgeCount = isAdmin ? liveBell.totalPending : unreadUserCount;
+  const badgeCount = isMonitorRole ? liveBell.totalPending : unreadUserCount;
 
   async function handleEnableNotification() {
     const perm = await requestNotificationPermission();
@@ -186,7 +186,7 @@ export default function Sidebar({ children, loginData }) {
   }
 
   function handleClickNotificationItem(item) {
-    if (!isAdmin) {
+    if (!isMonitorRole) {
       markAllNotificationsRead(loginData);
     }
     setNotifOpen(false);
@@ -313,7 +313,7 @@ export default function Sidebar({ children, loginData }) {
                 style={{ width: 36, height: 34 }}
                 onClick={() => {
                   setNotifOpen((prev) => !prev);
-                  if (!notifOpen && !isAdmin && unreadUserCount > 0) {
+                  if (!notifOpen && !isMonitorRole && unreadUserCount > 0) {
                     markAllNotificationsRead(loginData);
                   }
                 }}
@@ -345,13 +345,15 @@ export default function Sidebar({ children, loginData }) {
                     <div>
                       <div className="fw-bold text-dark" style={{ fontSize: 13 }}>
                         <i className="bi bi-bell-fill text-primary me-1"></i>
-                        {isAdmin
+                        {isMonitorRole
                           ? `PO Belum Disetting (${liveBell.totalPending})`
                           : "Notifikasi Setting Meter"}
                       </div>
                       <small className="text-muted" style={{ fontSize: 11 }}>
                         {isAdmin
                           ? "Tetap tampil sampai ditandai Sudah • klik untuk langsung proses"
+                          : isViewer
+                          ? "Daftar pantauan PO yang masih berstatus Belum Disetting"
                           : "Notif otomatis saat status meteran unit Anda menjadi Sudah"}
                       </small>
                     </div>
@@ -377,7 +379,7 @@ export default function Sidebar({ children, loginData }) {
 
                   {/* List Area */}
                   <div style={{ maxHeight: 320, overflowY: "auto" }}>
-                    {isAdmin ? (
+                    {isMonitorRole ? (
                       liveBell.pendingItems.length === 0 ? (
                         <div className="p-4 text-center text-muted" style={{ fontSize: 12 }}>
                           <i className="bi bi-check-circle-fill text-success d-block fs-4 mb-1"></i>
@@ -552,7 +554,7 @@ export default function Sidebar({ children, loginData }) {
                     )}
                   </div>
 
-                  {isAdmin ? (
+                  {isMonitorRole ? (
                     liveBell.totalPending > 0 && (
                       <div className="px-3 py-2 bg-light border-top text-center">
                         <button
@@ -623,8 +625,8 @@ export default function Sidebar({ children, loginData }) {
                   <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
                     {loginData?.nama || loginData?.unit || "User"}
                   </div>
-                  <div style={{ fontSize: 10, fontWeight: 700, color: "#2563eb" }}>
-                    {loginData?.role || "USER"}
+                  <div style={{ fontSize: 10, fontWeight: 700, color: isViewer ? "#0284c7" : "#2563eb" }}>
+                    {isViewer ? "VIEWER (LIHAT SAJA)" : loginData?.role || "USER"}
                   </div>
                 </div>
               </div>

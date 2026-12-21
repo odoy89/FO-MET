@@ -1,4 +1,5 @@
 import { getFirestoreDb, sendPushToTokens } from "../../lib/firebaseAdmin";
+import { getScopeUnitsForAccount } from "../../lib/adminScope";
 
 export const config = {
   api: {
@@ -156,6 +157,19 @@ async function triggerPushForStatusSudah(notifMeta) {
   });
 }
 
+const WRITE_ACTIONS = new Set([
+  "tambahDataPOMulti",
+  "hapusDataPO",
+  "ubahStatus",
+  "uploadFile",
+  "tambahUser",
+  "hapusUser",
+  "tambahTarif",
+  "hapusTarif",
+  "tambahKWH",
+  "hapusKWH",
+]);
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({
@@ -172,6 +186,17 @@ export default async function handler(req, res) {
     });
   }
 
+  // Kunci proteksi sisi server: akun VIEWER tidak boleh melakukan aksi tulis/hapus
+  const reqRole = String(req.body?.role || req.body?.roleLogin || "")
+    .trim()
+    .toUpperCase();
+  if (reqRole === "VIEWER" && WRITE_ACTIONS.has(action)) {
+    return res.status(403).json({
+      success: false,
+      error: "Akun VIEWER hanya memiliki akses lihat saja (read-only).",
+    });
+  }
+
   const url = process.env.APPSCRIPT_URL || process.env.NEXT_PUBLIC_APPSCRIPT_URL;
 
   if (!url) {
@@ -181,8 +206,14 @@ export default async function handler(req, res) {
     });
   }
 
-  // Pisahkan metadata push agar payload ke Apps Script tetap 100% asli
-  const { notifMeta, senderToken, ...gasBody } = req.body || {};
+  // Pisahkan metadata push/viewer agar payload ke Apps Script tetap 100% asli
+  const { notifMeta, senderToken, viewerNama, ...gasBody } = req.body || {};
+
+  // Untuk VIEWER pada getPOData: minta data lengkap ke Apps Script lalu saring ketat di server sesuai scope UP3/UID
+  const isViewerFetch = action === "getPOData" && reqRole === "VIEWER";
+  const outgoingBody = isViewerFetch
+    ? { ...gasBody, role: "ADMINISTRATOR" }
+    : gasBody;
 
   try {
     const gasRes = await fetch(url, {
@@ -190,7 +221,7 @@ export default async function handler(req, res) {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(gasBody),
+      body: JSON.stringify(outgoingBody),
     });
 
     const text = await gasRes.text();
@@ -203,6 +234,18 @@ export default async function handler(req, res) {
         success: false,
         error: "Response bukan JSON dari Apps Script",
       });
+    }
+
+    // Filter ketat data untuk VIEWER UP3 (VIEWER UID -> scope kosong = tampil semua UP3)
+    if (isViewerFetch && Array.isArray(json?.data)) {
+      const scopeUnits = getScopeUnitsForAccount(viewerNama || gasBody.nama, gasBody.unit);
+      if (scopeUnits.length > 0) {
+        json.data = json.data.filter((row) => {
+          if (!Array.isArray(row)) return false;
+          const cleanUnit = String(row[1] || "").trim().replace(/\s/g, "");
+          return scopeUnits.includes(cleanUnit);
+        });
+      }
     }
 
     // Kirim Push Notification FCM hanya jika operasi Apps Script berhasil
